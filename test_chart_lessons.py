@@ -70,5 +70,14 @@ class LessonsTest(unittest.TestCase):
   now=datetime(2026,12,1,16,tzinfo=m.TZ)
   pub=m.LessonPublisher(None,1,'unused',{1:{'scheduled_at':now+timedelta(minutes=80)}})
   self.assertTrue(pub.collision(now));pub.drafts[1]['scheduled_at']=now+timedelta(hours=3);self.assertFalse(pub.collision(now))
+ def test_missing_vip_access_keeps_public_delivery(self):
+  now=datetime(2026,12,1,16,tzinfo=m.TZ)
+  bot=SimpleNamespace(send_photo=AsyncMock(return_value=SimpleNamespace(message_id=15)),send_message=AsyncMock())
+  pub=m.LessonPublisher(SimpleNamespace(bot=bot),1,'unused',{});pub.started=now-timedelta(minutes=1)
+  pub.verify=AsyncMock(side_effect=[None,RuntimeError()])
+  with patch.object(m,'datetime') as clock,patch.object(m,'render',return_value=b'jpg'):
+   clock.now.return_value=now;asyncio.run(pub.tick(SimpleNamespace(bot=bot)))
+  self.assertEqual(bot.send_photo.call_count,1)
+  self.assertEqual(bot.send_photo.call_args.kwargs['chat_id'],-1001822808132)
 
 if __name__=='__main__':unittest.main()

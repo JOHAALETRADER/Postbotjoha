@@ -149,13 +149,14 @@ class LessonPublisher:
  async def alert(self,text):
   try:await self.app.bot.send_message(chat_id=self.admin,text=text)
   except Exception:logging.warning('No se pudo entregar aviso de lecciones')
- async def verify(self):
+ async def verify(self,only_chat=None):
   me=await self.app.bot.get_me()
   for chat_id,thread in DESTINATIONS:
+   if only_chat is not None and chat_id!=only_chat:continue
    chat=await self.app.bot.get_chat(chat_id);member=await self.app.bot.get_chat_member(chat_id,me.id)
-   if chat.id!=chat_id or member.status not in ('administrator','creator'):raise ValueError('Destino sin permisos')
+   if chat.id!=chat_id or member.status not in ('administrator','creator','member'):raise ValueError('Destino sin permisos')
    if thread and (chat.type!='supergroup' or not chat.is_forum):raise ValueError('VIP no es foro')
-   if not thread and (chat.type!='channel' or (member.status=='administrator' and not member.can_post_messages)):raise ValueError('Sin permiso de publicar')
+   if not thread and (chat.type!='channel' or member.status not in ('administrator','creator') or (member.status=='administrator' and not member.can_post_messages)):raise ValueError('Sin permiso de publicar')
   logging.info('Lecciones: identidades y permisos verificados; VIP thread=8 según enlace autorizado')
  def collision(self,now):
   for draft in self.drafts.values():
@@ -181,7 +182,6 @@ class LessonPublisher:
     if cur.rowcount:await self.alert('⚠️ Lección de hoy suspendida: hay otra publicación manual a menos de dos horas. Las demás programaciones continúan.')
     return
    try:
-    await self.verify()
     kind,index=lesson_for(now.date());image=await asyncio.to_thread(render,kind,index,self.signature_path)
    except Exception as exc:
     logging.warning('Preparación lecciones falló: %s',type(exc).__name__)
@@ -189,6 +189,11 @@ class LessonPublisher:
     if cur.rowcount:await self.alert('⚠️ No se pudo preparar o verificar la lección. No se enviará sin imagen ni se cambiará de destino.')
     return
    for chat,thread in DESTINATIONS:
+    try:await self.verify(chat)
+    except Exception as exc:
+     with connect() as db:cur=db.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',(f'permission:{day}:{chat}',type(exc).__name__))
+     if cur.rowcount:await self.alert(f'⚠️ Lección: falta verificar acceso al destino {chat}, tema {thread or "canal"} ({type(exc).__name__}). Los otros destinos continúan.')
+     continue
     with connect() as db:
      cur=db.execute("INSERT OR IGNORE INTO deliveries VALUES (?,?,?,'sending',NULL)",(day,chat,thread or 0))
     if not cur.rowcount:continue
@@ -208,12 +213,20 @@ class LessonPublisher:
  async def command(self,update,context):
   if not update.effective_user or update.effective_user.id!=self.admin or update.effective_chat.type!='private':return
   arg=context.args[0].lower() if context.args else ''
+  if arg=='verificar':
+   results=[]
+   for chat,thread in DESTINATIONS:
+    try:
+     await self.verify(chat)
+     results.append(f'{chat} tema {thread or "canal"}: acceso correcto')
+    except Exception as exc:results.append(f'{chat} tema {thread or "canal"}: acceso pendiente ({type(exc).__name__})')
+   await update.effective_message.reply_text('\n'.join(results));return
   if arg in ('pausar','reanudar'):
    with connect() as db:db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('paused','1' if arg=='pausar' else '0'))
   with connect() as db:
    paused=db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()==('1',)
    rows=db.execute('SELECT day,chat,thread,status FROM deliveries ORDER BY day DESC LIMIT 4').fetchall()
-  await update.effective_message.reply_text('Lecciones: '+('PAUSADAS' if paused or not enabled() else 'ACTIVAS')+'\nMartes 16:00: indicadores · Jueves 16:00: patrón\nColombia. Canal informativo y VIP tema 8.\n/lecciones pausar · /lecciones reanudar\n'+str(rows))
+  await update.effective_message.reply_text('Lecciones: '+('PAUSADAS' if paused or not enabled() else 'PROGRAMADAS; cada destino se verifica antes de enviar')+'\nMartes 16:00: indicadores · Jueves 16:00: patrón\nColombia. Canal informativo y VIP tema 8.\n/lecciones pausar · /lecciones reanudar · /lecciones verificar\n'+str(rows))
 
 async def startup(application,admin,signature_path,drafts):
  from telegram.ext import CommandHandler
