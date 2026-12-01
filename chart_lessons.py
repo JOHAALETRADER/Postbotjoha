@@ -1,0 +1,229 @@
+"""General chart education; deterministic illustrations, no trading instructions."""
+import asyncio
+import io
+import logging
+import math
+import os
+import sqlite3
+from datetime import datetime, date, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from PIL import Image, ImageDraw, ImageFont
+
+TZ = ZoneInfo('America/Bogota')
+START = date(2026, 12, 1)
+DESTINATIONS = ((-1001822808132, None), (-1001946870620, 8))
+PATTERNS = (
+ ('Martillo', 'Cuerpo pequeño y mecha inferior larga', 'Tras una caída, refleja rechazo de precios más bajos.', 'lower', True),
+ ('Estrella fugaz', 'Cuerpo pequeño y mecha superior larga', 'Tras una subida, refleja rechazo de precios más altos.', 'upper', False),
+ ('Envolvente alcista', 'El cuerpo verde envuelve al cuerpo rojo anterior', 'Tras una caída, muestra una reacción compradora.', 'engulf', True),
+ ('Envolvente bajista', 'El cuerpo rojo envuelve al cuerpo verde anterior', 'Tras una subida, muestra una reacción vendedora.', 'engulf', False),
+ ('Doji', 'Apertura y cierre muy próximos', 'Muestra equilibrio o indecisión; el contexto es fundamental.', 'doji', True),
+ ('Martillo invertido', 'Cuerpo pequeño y mecha superior larga', 'Tras una caída, muestra un intento de recuperación.', 'upper', True),
+ ('Hombre colgado', 'Cuerpo pequeño y mecha inferior larga', 'Tras una subida, revela presión vendedora dentro de la vela.', 'lower', False),
+ ('Harami alcista', 'Cuerpo verde pequeño dentro del cuerpo rojo previo', 'Tras una caída, puede reflejar pérdida de impulso bajista.', 'harami', True),
+)
+
+def enabled():
+ return os.getenv('CHART_LESSONS_ENABLED', 'true').lower() in ('true','1','yes')
+
+def connect():
+ root=Path(os.getenv('EDU_DATA_DIR','/data/education'));root.mkdir(parents=True,exist_ok=True)
+ db=sqlite3.connect(str(root/'chart_lessons.sqlite3'),timeout=15)
+ db.execute('CREATE TABLE IF NOT EXISTS deliveries (day TEXT,chat INTEGER,thread INTEGER,status TEXT,message_id INTEGER,PRIMARY KEY(day,chat,thread))')
+ db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT)')
+ db.commit();return db
+
+def due(now):
+ now=now.astimezone(TZ)
+ return now.date()>=START and now.weekday() in (1,3) and now.hour==16 and now.minute<15
+
+def lesson_for(day):
+ week=(day-START).days//7
+ return ('indicators',week%4) if day.weekday()==1 else ('pattern',week%len(PATTERNS))
+
+def ema(values,n):
+ out=[float(values[0])]
+ for v in values[1:]:out.append(out[-1]+2/(n+1)*(v-out[-1]))
+ return out
+
+def indicator_data(index):
+ # A common warmup precedes every visible series; no arbitrary drawn indicators.
+ falling=index in (1,3);false=index>=2
+ values=[110-i*.10 for i in range(75)]
+ tail=[102.6,102.35,102.2,102.45,102.1,102.4,102.8,103.2,103.05,103.65,104,103.8,104.5,105.1,104.9,105.65,106.2,106,106.7,107.3]
+ if false:tail=tail[:12]+[103.6,103.2,102.8,102.4,102.0,101.7,101.3,101.0]
+ values+=tail
+ if falling:values=[220-v for v in values]
+ a=ema(values,9);b=ema(values,21);e12=ema(values,12);e26=ema(values,26)
+ mac=[p-q for p,q in zip(e12,e26)];sig=ema(mac,9);hist=[p-q for p,q in zip(mac,sig)]
+ c=values[75:];o=[values[74]]+c[:-1]
+ candles=[(op,max(op,cl)+.22,min(op,cl)-.23,cl) for op,cl in zip(o,c)]
+ changes=[i for i in range(76,len(values)) if (a[i]>b[i]) != (a[i-1]>b[i-1])]
+ cross=changes[0]-75
+ return candles,a[75:],b[75:],mac[75:],sig[75:],hist[75:],cross
+
+def pattern_data(index):
+ name,subtitle,context,shape,bull=PATTERNS[index]
+ data=[(110,110.3,108.6,108.9),(108.8,109.1,107.3,107.6),(107.5,107.8,106,106.3),(106.2,106.5,105.1,105.5)]
+ if shape=='lower':data.append((105.4,105.83,103.9,105.75))
+ elif shape=='upper':data.append((105.4,107.2,105.3,105.75))
+ elif shape=='engulf':
+  data[-1]=(106.2,106.5,105.1,105.5);data.append((105.3,106.7,105.1,106.5))
+ elif shape=='harami':
+  data[-1]=(107.1,107.3,104.8,105.0);data.append((105.4,106.5,105.2,106.2))
+ else:data.append((105.5,106.4,104.4,105.52))
+ if not bull:data=[(220-o,220-l,220-h,220-c) for o,h,l,c in data]
+ return data
+
+def render(kind,index,signature_path):
+ dark=kind=='indicators';bg='#090b10' if dark else '#faf9f6';fg='#f2f3f7' if dark else '#242131'
+ purple='#c49aff' if dark else '#8142bb';gold='#f3cb69';green='#35d574' if dark else '#28a44d';red='#ff5365' if dark else '#e13b45'
+ im=Image.new('RGB',(1400,1400),bg);d=ImageDraw.Draw(im)
+ def text(x,y,s,size=30,fill=fg,center=False):
+  font=ImageFont.truetype(str(Path(__file__).parent/'assets'/'DejaVuSans.ttf'),size=size)
+  if center:x-=d.textbbox((0,0),s,font=font)[2]/2
+  d.text((int(x),int(y)),s,font=font,fill=fill)
+ def line(points,color,width=4):d.line([(int(x),int(y)) for x,y in points],fill=color,width=width)
+ def draw_candles(data,top,bottom):
+  lows=[v[2] for v in data];highs=[v[1] for v in data];lo=min(lows)-.4;hi=max(highs)+.4
+  px=lambda i:100+i*1200/(len(data)-1)
+  py=lambda v:bottom-(v-lo)/(hi-lo)*(bottom-top)
+  w=min(65,780/len(data))
+  for i,(o,h,l,c) in enumerate(data):
+   x=px(i);color=green if c>=o else red
+   line([(x,py(l)),(x,py(h))],color,4)
+   y1,y2=sorted((py(o),py(c)));d.rectangle((int(x-w/2),int(y1),int(x+w/2),int(max(y2,y1+3))),fill=color)
+  return px,py
+ if dark:
+  data,a,b,mac,sig,hist,cross=indicator_data(index)
+  title='MEDIAS MÓVILES + MACD';false=index>=2;fall=index in (1,3)
+  subtitle='Cuando el movimiento pierde fuerza' if false else 'Cómo leer un cambio de impulso'
+  text(700,45,title,48,center=True);text(700,115,subtitle,33,purple,True)
+  px,py=draw_candles(data,310,740)
+  for arr,col in ((a,purple),(b,gold)):line([(px(i),py(v)) for i,v in enumerate(arr)],col,5)
+  text(100,220,'EMA 9',27,purple);text(300,220,'EMA 21',27,gold)
+  x=px(cross);y=py((a[cross]+b[cross])/2)
+  d.ellipse((int(x-65),int(y-45),int(x+65),int(y+45)),outline=fg,width=3)
+  text(700,270,'Cruce de medias',28,center=True);line([(700,305),(x,y-45)],fg,2)
+  allv=mac+sig+hist+[0];lo=min(allv)-.07;hi=max(allv)+.15
+  my=lambda v:1030-(v-lo)/(hi-lo)*220
+  line([(80,my(0)),(1320,my(0))],'#646d79',2)
+  for i,v in enumerate(hist):
+   y1,y2=sorted((my(0),my(v)));d.rectangle((int(px(i)-18),int(y1),int(px(i)+18),int(max(y2,y1+1))),fill=green if v>=0 else red)
+  for arr,col in ((mac,'#65cfff'),(sig,'#ffae65')):line([(px(i),my(v)) for i,v in enumerate(arr)],col,4)
+  text(100,780,'MACD',25,'#65cfff');text(260,780,'Señal',25,'#ffae65');text(400,780,'Histograma',25,green)
+  text(700,1080,'El movimiento se revirtió después del cruce.' if false else 'Después del cruce, el precio continuó '+('a la baja.' if fall else 'al alza.'),29,center=True)
+  text(700,1125,'El histograma representa MACD menos su línea de señal.',26,center=True)
+ else:
+  name,subtitle,context,shape,bull=PATTERNS[index]
+  text(700,45,'PATRÓN: '+name.upper(),45,center=True)
+  # Short wrapped captions remain legible without overflowing.
+  import textwrap
+  for n,s in enumerate(textwrap.wrap(subtitle,62)):text(700,115+n*40,s,31,purple,True)
+  data=pattern_data(index);px,py=draw_candles(data,360,850)
+  last=data[-1];x=px(4);y1=py(last[1]);y2=py(last[2]);d.ellipse((int(x-85),int(y1-35),int(x+85),int(y2+35)),outline=purple,width=4)
+  text(700,280,'Observa la vela resaltada',31,center=True)
+  for n,s in enumerate(textwrap.wrap(context,64)):text(700,940+n*42,s,30,center=True)
+  text(700,1070,'El contexto importa: el patrón también puede fallar.',28,center=True)
+ text(700,1190,'Ejemplo ilustrativo · No garantiza movimientos futuros',23,fill=fg,center=True)
+ with Image.open(signature_path) as source:
+  signature=source.convert('RGBA');bounds=signature.getchannel('A').getbbox()
+  if not bounds:raise ValueError('Firma vacía')
+  signature=signature.crop(bounds);signature.thumbnail((570,125),Image.Resampling.LANCZOS)
+  im.paste(signature,((1400-signature.width)//2,1250),signature)
+ output=io.BytesIO();im.save(output,format='JPEG',quality=95);return output.getvalue()
+
+def caption(kind,index):
+ if kind=='pattern':
+  name,subtitle,context,*_=PATTERNS[index]
+  return f'📚 Patrón de velas: {name}\n\n{subtitle}. {context}\n\nSu presencia no confirma por sí sola un cambio de tendencia. Observa el contexto y los movimientos posteriores.\n\nEjemplo ilustrativo.\nJohanna Alegría | JOHAALETRADER'
+ false=index>=2;fall=index in (1,3)
+ return ('📊 Medias móviles + MACD\n\nLa EMA 9 responde más rápido al precio que la EMA 21. El MACD compara dos medias y su histograma muestra la diferencia entre el MACD y su señal.\n\n'+
+ ('En este ejemplo el cruce fue seguido por un movimiento que perdió fuerza y se revirtió.' if false else 'En este ejemplo, después del cruce, el movimiento continuó '+('a la baja.' if fall else 'al alza.'))+
+ '\n\nAmbos dependen del precio: coincidir no garantiza continuidad.\n\nEjemplo ilustrativo.\nJohanna Alegría | JOHAALETRADER')
+
+class LessonPublisher:
+ def __init__(self,application,admin,signature_path,drafts):
+  self.app=application;self.admin=admin;self.signature_path=signature_path;self.drafts=drafts;self.lock=asyncio.Lock();self.started=datetime.now(TZ)
+ async def alert(self,text):
+  try:await self.app.bot.send_message(chat_id=self.admin,text=text)
+  except Exception:logging.warning('No se pudo entregar aviso de lecciones')
+ async def verify(self):
+  me=await self.app.bot.get_me()
+  for chat_id,thread in DESTINATIONS:
+   chat=await self.app.bot.get_chat(chat_id);member=await self.app.bot.get_chat_member(chat_id,me.id)
+   if chat.id!=chat_id or member.status not in ('administrator','creator'):raise ValueError('Destino sin permisos')
+   if thread and (chat.type!='supergroup' or not chat.is_forum):raise ValueError('VIP no es foro')
+   if not thread and (chat.type!='channel' or (member.status=='administrator' and not member.can_post_messages)):raise ValueError('Sin permiso de publicar')
+  logging.info('Lecciones: identidades y permisos verificados; VIP thread=8 según enlace autorizado')
+ def collision(self,now):
+  for draft in self.drafts.values():
+   dt=draft.get('scheduled_at')
+   if isinstance(dt,datetime):
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=TZ)
+    if abs((dt-now).total_seconds())<7200:return True
+  return False
+ async def tick(self,context):
+  now=datetime.now(TZ)
+  if not enabled() or not due(now) or self.lock.locked():return
+  # Never backfill a slot that had already passed when this process started.
+  slot=now.replace(hour=16,minute=0,second=0,microsecond=0)
+  if self.started>slot:return
+  async with self.lock:
+   day=now.date().isoformat()
+   with connect() as db:
+    if db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()==('1',):return
+    if db.execute('SELECT COUNT(*) FROM deliveries WHERE day=?',(day,)).fetchone()[0]==len(DESTINATIONS):return
+   if self.collision(slot):
+    with connect() as db:
+     cur=db.execute("INSERT OR IGNORE INTO settings VALUES (?,?)",('collision:'+day,'1'))
+    if cur.rowcount:await self.alert('⚠️ Lección de hoy suspendida: hay otra publicación manual a menos de dos horas. Las demás programaciones continúan.')
+    return
+   try:
+    await self.verify()
+    kind,index=lesson_for(now.date());image=await asyncio.to_thread(render,kind,index,self.signature_path)
+   except Exception as exc:
+    logging.warning('Preparación lecciones falló: %s',type(exc).__name__)
+    with connect() as db:cur=db.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',('error:'+day,'1'))
+    if cur.rowcount:await self.alert('⚠️ No se pudo preparar o verificar la lección. No se enviará sin imagen ni se cambiará de destino.')
+    return
+   for chat,thread in DESTINATIONS:
+    with connect() as db:
+     cur=db.execute("INSERT OR IGNORE INTO deliveries VALUES (?,?,?,'sending',NULL)",(day,chat,thread or 0))
+    if not cur.rowcount:continue
+    try:
+     kwargs={'chat_id':chat,'photo':io.BytesIO(image),'caption':caption(kind,index)}
+     if thread:kwargs['message_thread_id']=thread
+     sent=await context.bot.send_photo(**kwargs)
+     if thread and sent.message_thread_id!=thread:raise ValueError('Tema de respuesta inesperado')
+    except Exception as exc:
+     with connect() as db:db.execute("UPDATE deliveries SET status='uncertain' WHERE day=? AND chat=? AND thread=?",(day,chat,thread or 0))
+     logging.warning('Envío lección no confirmado chat=%s thread=%s error=%s',chat,thread,type(exc).__name__)
+     await self.alert(f'⚠️ Lección: envío no confirmado a {chat}, tema {thread or "canal"}. No se reintentará para evitar duplicados.')
+    else:
+     with connect() as db:db.execute("UPDATE deliveries SET status='sent',message_id=? WHERE day=? AND chat=? AND thread=?",(sent.message_id,day,chat,thread or 0))
+     logging.info('Lección enviada chat=%s thread=%s message=%s',chat,thread,sent.message_id)
+     await self.alert(f'✅ Lección publicada: {kind}, destino {chat}, tema {thread or "canal"}.')
+ async def command(self,update,context):
+  if not update.effective_user or update.effective_user.id!=self.admin or update.effective_chat.type!='private':return
+  arg=context.args[0].lower() if context.args else ''
+  if arg in ('pausar','reanudar'):
+   with connect() as db:db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('paused','1' if arg=='pausar' else '0'))
+  with connect() as db:
+   paused=db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()==('1',)
+   rows=db.execute('SELECT day,chat,thread,status FROM deliveries ORDER BY day DESC LIMIT 4').fetchall()
+  await update.effective_message.reply_text('Lecciones: '+('PAUSADAS' if paused or not enabled() else 'ACTIVAS')+'\nMartes 16:00: indicadores · Jueves 16:00: patrón\nColombia. Canal informativo y VIP tema 8.\n/lecciones pausar · /lecciones reanudar\n'+str(rows))
+
+async def startup(application,admin,signature_path,drafts):
+ from telegram.ext import CommandHandler
+ publisher=LessonPublisher(application,admin,signature_path,drafts)
+ try:
+  with connect():pass
+  await publisher.verify()
+ except Exception as exc:
+  logging.warning('Lecciones: verificación inicial pendiente (%s)',type(exc).__name__)
+  await publisher.alert('⚠️ Lecciones: verificación inicial pendiente; se comprobará de nuevo antes de publicar.')
+ application.add_handler(CommandHandler('lecciones',publisher.command))
+ application.job_queue.run_repeating(publisher.tick,interval=30,first=8,name='chart_lessons_automatic',job_kwargs={'max_instances':1,'coalesce':True})
+ logging.info('Lecciones programadas: martes/jueves 16:00 America/Bogota, canal -1001822808132 y VIP -1001946870620 thread 8; enabled=%s',enabled())

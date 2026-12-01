@@ -114,6 +114,12 @@ async def manual_startup(application):
                 await application.bot.send_message(chat_id=user_id,
                     text='Se recuperó tu borrador. Su horario ya pasó; revisa y programa de nuevo si deseas enviarlo.')
     await education_startup(application)
+    # Isolated educational series; existing automation and manual flows stay intact.
+    from chart_lessons import startup as lessons_startup
+    try:
+        await lessons_startup(application, ADMIN_ID, edu_signature_path(), DRAFTS)
+    except Exception:
+        logging.exception('No se pudo iniciar la serie de lecciones')
 
 
 # --------- Utilidades de estado y estructuras ---------
@@ -2695,4 +2701,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
