@@ -22,7 +22,7 @@ class LessonsTest(unittest.TestCase):
   self.assertFalse(m.due(datetime(2026,11,26,16,tzinfo=m.TZ)))
  def test_catalog_rotation(self):
   day=m.START
-  self.assertEqual([m.lesson_for(day+timedelta(weeks=i))[1] for i in range(4)],[0,1,2,3])
+  self.assertEqual([m.lesson_for(day+timedelta(weeks=i))[1] for i in range(5)],[0,1,2,3,4])
   self.assertEqual([m.lesson_for(day+timedelta(days=2,weeks=i))[1] for i in range(8)],list(range(8)))
  def test_math_and_candles(self):
   for i in range(4):
@@ -33,11 +33,11 @@ class LessonsTest(unittest.TestCase):
   for i in range(len(m.PATTERNS)):
    for o,h,l,c in m.pattern_data(i):self.assertTrue(l<=min(o,c)<=max(o,c)<=h)
  def test_captions_fit_telegram(self):
-  for kind,n in [('indicators',4),('pattern',len(m.PATTERNS))]:
+  for kind,n in [('indicators',5),('pattern',len(m.PATTERNS))]:
    for i in range(n):self.assertLessEqual(len(m.caption(kind,i).encode('utf-16-le'))//2,1024)
  def test_render_all(self):
   sig=Path(self.temp.name)/'sig.png';Image.new('RGBA',(100,30),(200,170,20,180)).save(sig)
-  for kind,n in [('indicators',4),('pattern',len(m.PATTERNS))]:
+  for kind,n in [('indicators',5),('pattern',len(m.PATTERNS))]:
    for i in range(n):
     im=Image.open(io.BytesIO(m.render(kind,i,sig)))
     self.assertEqual(im.size,(1400,1400))
@@ -79,5 +79,33 @@ class LessonsTest(unittest.TestCase):
    clock.now.return_value=now;asyncio.run(pub.tick(SimpleNamespace(bot=bot)))
   self.assertEqual(bot.send_photo.call_count,1)
   self.assertEqual(bot.send_photo.call_args.kwargs['chat_id'],-1001822808132)
+
+ def test_guide_once_destination_button_and_dedup(self):
+  now=datetime(2026,12,1,12,tzinfo=m.TZ)
+  sent=SimpleNamespace(message_id=99,message_thread_id=8,chat=SimpleNamespace(id=-1001946870620))
+  bot=SimpleNamespace(send_photo=AsyncMock(return_value=sent),send_message=AsyncMock())
+  pub=m.LessonPublisher(SimpleNamespace(bot=bot),1,'unused',{});pub.verify=AsyncMock()
+  button=lambda text,url:SimpleNamespace(text=text,url=url)
+  markup=lambda rows:SimpleNamespace(inline_keyboard=rows)
+  with patch.dict('sys.modules',{'telegram':SimpleNamespace(InlineKeyboardButton=button,InlineKeyboardMarkup=markup)}),patch.object(m,'datetime') as clock:
+   clock.now.return_value=now
+   asyncio.run(pub.publish_guide_once(SimpleNamespace(bot=bot)))
+   asyncio.run(pub.publish_guide_once(SimpleNamespace(bot=bot)))
+  self.assertEqual(bot.send_photo.call_count,1)
+  args=bot.send_photo.call_args.kwargs
+  self.assertEqual((args['chat_id'],args['message_thread_id']),(-1001946870620,8))
+  self.assertIn('telegra.ph',args['reply_markup'].inline_keyboard[0][0].url)
+  with m.connect() as db:self.assertEqual(db.execute("SELECT value FROM settings WHERE key='guide_2026_12_01_v1'").fetchone(),('sent:99',))
+ def test_guide_uncertain_is_not_retried(self):
+  now=datetime(2026,12,1,12,tzinfo=m.TZ)
+  bot=SimpleNamespace(send_photo=AsyncMock(side_effect=RuntimeError()),send_message=AsyncMock())
+  pub=m.LessonPublisher(SimpleNamespace(bot=bot),1,'unused',{});pub.verify=AsyncMock()
+  fake=SimpleNamespace(InlineKeyboardButton=lambda *a,**kw:None,InlineKeyboardMarkup=lambda *a:None)
+  with patch.dict('sys.modules',{'telegram':fake}),patch.object(m,'datetime') as clock:
+   clock.now.return_value=now
+   asyncio.run(pub.publish_guide_once(SimpleNamespace(bot=bot)))
+   asyncio.run(pub.publish_guide_once(SimpleNamespace(bot=bot)))
+  self.assertEqual(bot.send_photo.call_count,1)
+  with m.connect() as db:self.assertEqual(db.execute("SELECT value FROM settings WHERE key='guide_2026_12_01_v1'").fetchone(),('uncertain',))
 
 if __name__=='__main__':unittest.main()

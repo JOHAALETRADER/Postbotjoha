@@ -40,7 +40,7 @@ def due(now):
 
 def lesson_for(day):
  week=(day-START).days//7
- return ('indicators',week%4) if day.weekday()==1 else ('pattern',week%len(PATTERNS))
+ return ('indicators',week%5) if day.weekday()==1 else ('pattern',week%len(PATTERNS))
 
 def ema(values,n):
  out=[float(values[0])]
@@ -95,7 +95,23 @@ def render(kind,index,signature_path):
    line([(x,py(l)),(x,py(h))],color,4)
    y1,y2=sorted((py(o),py(c)));d.rectangle((int(x-w/2),int(y1),int(x+w/2),int(max(y2,y1+3))),fill=color)
   return px,py
- if dark:
+ if dark and index==4:
+  text(700,45,'RETROCESOS DE FIBONACCI',48,center=True)
+  text(700,115,'Herramienta de niveles y estructura',33,purple,True)
+  closes=[100,101,100.7,102,103.2,102.8,104.1,105.3,106,105.4,107,108,107.6,109,110,109.4,108.5,107.8,108.2,107.1]
+  opens=[99.5]+closes[:-1]
+  data=[(o,max(o,c)+.25,min(o,c)-.25,c) for o,c in zip(opens,closes)]
+  px,py=draw_candles(data,300,920)
+  low=min(v[2] for v in data[:2]);high=max(v[1] for v in data[:15])
+  line([(px(0),py(low)),(px(14),py(high))],gold,3)
+  for ratio,label in ((0,'0 %'),(.236,'23,6 %'),(.382,'38,2 %'),(.5,'50 %'),(.618,'61,8 %'),(1,'100 %')):
+   y=py(high-ratio*(high-low));line([(100,y),(1300,y)],purple if ratio in (.382,.618) else '#687182',2)
+   text(1040,y-30,label,25,gold)
+  text(700,990,'Del mínimo al máximo del impulso alcista',29,center=True)
+  text(700,1040,'Los porcentajes miden el retroceso desde el máximo.',27,center=True)
+  text(700,1090,'50 % es una referencia convencional de retroceso.',27,center=True)
+  text(700,1140,'Un nivel no garantiza un rebote.',27,center=True)
+ elif dark:
   data,a,b,mac,sig,hist,cross=indicator_data(index)
   title='MEDIAS MÓVILES + MACD';false=index>=2;fall=index in (1,3)
   subtitle='Cuando el movimiento pierde fuerza' if false else 'Cómo leer un cambio de impulso'
@@ -138,6 +154,8 @@ def caption(kind,index):
  if kind=='pattern':
   name,subtitle,context,*_=PATTERNS[index]
   return f'📚 Patrón de velas: {name}\n\n{subtitle}. {context}\n\nSu presencia no confirma por sí sola un cambio de tendencia. Observa el contexto y los movimientos posteriores.\n\nEjemplo ilustrativo.\nJohanna Alegría | JOHAALETRADER'
+ if index==4:
+  return ('📐 Retrocesos de Fibonacci\n\nHerramienta de niveles: traza entre dos extremos del precio para observar posibles zonas de retroceso.\n\nEn un impulso alcista, del mínimo al máximo; en uno bajista, del máximo al mínimo. Referencias: 23,6 %, 38,2 %, 50 % y 61,8 %. El 50 % es convencional.\n\nVerifica la orientación de la escala. Un toque no garantiza rebote: revisa la estructura y el contexto.\n\nEjemplo ilustrativo.\nJohanna Alegría | JOHAALETRADER')
  false=index>=2;fall=index in (1,3)
  return ('📊 Medias móviles + MACD\n\nLa EMA 9 responde más rápido al precio que la EMA 21. El MACD compara dos medias y su histograma muestra la diferencia entre el MACD y su señal.\n\n'+
  ('En este ejemplo el cruce fue seguido por un movimiento que perdió fuerza y se revirtió.' if false else 'En este ejemplo, después del cruce, el movimiento continuó '+('a la baja.' if fall else 'al alza.'))+
@@ -210,6 +228,29 @@ class LessonPublisher:
      with connect() as db:db.execute("UPDATE deliveries SET status='sent',message_id=? WHERE day=? AND chat=? AND thread=?",(sent.message_id,day,chat,thread or 0))
      logging.info('Lección enviada chat=%s thread=%s message=%s',chat,thread,sent.message_id)
      await self.alert(f'✅ Lección publicada: {kind}, destino {chat}, tema {thread or "canal"}.')
+ async def publish_guide_once(self,context):
+  from telegram import InlineKeyboardButton,InlineKeyboardMarkup
+  key='guide_2026_12_01_v1'
+  if datetime.now(TZ).date()!=date(2026,12,1):return
+  with connect() as db:
+   if db.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone():return
+  try:
+   await self.verify(-1001946870620)
+   image=(Path(__file__).parent/'assets'/'guia_indicadores_portada.jpg').read_bytes()
+  except Exception as exc:
+   await self.alert('⚠️ Guía VIP: no se pudo verificar acceso o portada; no se envió. '+type(exc).__name__);return
+  with connect() as db:
+   claim=db.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',(key,'sending'))
+  if not claim.rowcount:return
+  try:
+   sent=await context.bot.send_photo(chat_id=-1001946870620,message_thread_id=8,photo=io.BytesIO(image),parse_mode='HTML',caption='<b>📚 Aprende a conocer tus indicadores</b>\n\nYa tienes una guía práctica para consultar qué mide cada herramienta, para qué sirve y cómo interpretar sus lecturas. 📊\n\nIncluye tendencia, impulso, volatilidad, volumen y <b>retrocesos de Fibonacci</b>.\n\n💜 Guárdala y aprende a tu ritmo, una herramienta a la vez.\n\n<b>Johanna Alegría | JOHAALETRADER</b>',reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('📚 Ver guía de indicadores',url='https://telegra.ph/Guía-de-indicadores-aprende-a-leer-tus-gráficos--JOHAALETRADER-12-01')]]))
+   if sent.chat.id!=-1001946870620 or sent.message_thread_id!=8:raise ValueError('Tema inesperado')
+  except Exception as exc:
+   with connect() as db:db.execute('UPDATE settings SET value=? WHERE key=?',('uncertain',key))
+   await self.alert('⚠️ Guía VIP: envío no confirmado; no se repetirá para evitar duplicados. '+type(exc).__name__)
+  else:
+   with connect() as db:db.execute('UPDATE settings SET value=? WHERE key=?',('sent:'+str(sent.message_id),key))
+   await self.alert('✅ Guía publicada con portada y botón en ESTRATEGIAS Y ARCHIVOS: https://t.me/c/1946870620/8/'+str(sent.message_id))
  async def command(self,update,context):
   if not update.effective_user or update.effective_user.id!=self.admin or update.effective_chat.type!='private':return
   arg=context.args[0].lower() if context.args else ''
@@ -238,5 +279,6 @@ async def startup(application,admin,signature_path,drafts):
   logging.warning('Lecciones: verificación inicial pendiente (%s)',type(exc).__name__)
   await publisher.alert('⚠️ Lecciones: verificación inicial pendiente; se comprobará de nuevo antes de publicar.')
  application.add_handler(CommandHandler('lecciones',publisher.command))
+ application.job_queue.run_once(publisher.publish_guide_once,when=5,name='guide_authorized_20261201')
  application.job_queue.run_repeating(publisher.tick,interval=30,first=8,name='chart_lessons_automatic',job_kwargs={'max_instances':1,'coalesce':True})
  logging.info('Lecciones programadas: martes/jueves 16:00 America/Bogota, canal -1001822808132 y VIP -1001946870620 thread 8; enabled=%s',enabled())
