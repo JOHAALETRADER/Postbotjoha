@@ -25,14 +25,24 @@ class ChristmasGreetingTests(unittest.TestCase):
   for month in (1,11):
    self.assertEqual(seasonal.direction(date(2027,month,2),0),{'theme':'','text':'','image':'','seasonal':False})
  def test_year_end_only_on_31(self):
-  self.assertIn('No hables de cerrar',seasonal.direction(date(2026,12,30),1)['text'])
-  self.assertIn('Hoy sí puedes',seasonal.direction(date(2026,12,31),1)['text'])
+  self.assertEqual(seasonal.direction(date(2026,12,30),1)['occasion'],'year_end')
+  self.assertEqual(seasonal.direction(date(2026,12,31),1)['occasion'],'year_end')
  def test_generic_text_is_rejected_in_december(self):
   self.assertFalse(seasonal.valid_body('Buenos días ☀️',True))
   self.assertFalse(seasonal.valid_body('Feliz diciembre ☀️',True))
   self.assertFalse(seasonal.valid_body('Buenos días 🎄',True))
   self.assertTrue(seasonal.valid_body('Diciembre con alegría 🎄',True))
   self.assertTrue(seasonal.valid_body('Buenos días ☀️',False))
+ def test_special_dates_and_january(self):
+  for day in (24,25):
+   self.assertEqual(seasonal.direction(date(2026,12,day),1)['occasion'],'christmas')
+   self.assertTrue(seasonal.valid_body('🎄 ¡Feliz Navidad!',True,'christmas'))
+   self.assertFalse(seasonal.valid_body('🎄 Feliz diciembre',True,'christmas'))
+  for day in (30,31):
+   self.assertEqual(seasonal.direction(date(2026,12,day),1)['occasion'],'year_end')
+   self.assertTrue(seasonal.valid_body('🎉 Buenos deseos para el nuevo año',True,'year_end'))
+   self.assertFalse(seasonal.valid_body('🎄 Feliz Navidad',True,'year_end'))
+  self.assertFalse(seasonal.direction(date(2027,1,1),1)['seasonal'])
  def run_generate(self,month,body):
   source=Path(__file__).with_name('main_post_bot.py').read_text()
   tree=ast.parse(source);fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='greeting_generate')

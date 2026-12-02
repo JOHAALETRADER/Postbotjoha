@@ -2549,7 +2549,7 @@ def greeting_generate(key, sunday):
         caption = title + '\n\n' + body + '\n\nJohanna Alegría | JOHAALETRADER'
         if (title and len(title) <= 45 and 180 <= len(body) <= 380 and visual and
                 len(caption.encode('utf-16-le')) // 2 <= 1024 and
-                valid_body(body, seasonal['seasonal']) and
+                valid_body(body, seasonal['seasonal'], seasonal.get('occasion')) and
                 all(body.casefold() not in c.casefold() for (c,) in history)):
             break
     else:
@@ -2659,6 +2659,13 @@ async def education_startup(application):
     if greeting_enabled():
         application.job_queue.run_repeating(greeting_tick, interval=30, first=3,
             name='greetings_automatic', job_kwargs={'max_instances': 1, 'coalesce': True})
+    # Explicitly authorized one-time edit, isolated from normal schedules.
+    from greeting_repair_dec02 import repair as repair_dec02
+    from types import SimpleNamespace
+    services = SimpleNamespace(**{name: globals()[name] for name in ('EDU_TZ','TARGET_CHAT_ID','edu_get','edu_db','edu_alert','edu_claim','greeting_generate','edu_safe_error')})
+    async def repair_today(context):
+        await repair_dec02(context, services)
+    application.job_queue.run_once(repair_today, when=8, name='greeting_dec02_authorized_edit')
     logging.info('Artículos mar/jue, encuesta sáb, resumen primer martes 11:00; encuesta miércoles 15:30; saludos lun-sáb 08:00 y domingo 10:00 Colombia')
 
 
