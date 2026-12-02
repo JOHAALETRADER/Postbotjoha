@@ -2486,6 +2486,7 @@ def greeting_enabled():
 
 
 def greeting_generate(key, sunday):
+    from greeting_seasonal import direction, valid_body
     with edu_db() as db:
         history = db.execute("SELECT caption FROM posts WHERE day LIKE 'greeting:%' AND status='sent' ORDER BY updated DESC LIMIT 60").fetchall()
     # Rotate scenarios and occasional trading focus using confirmed greetings only.
@@ -2506,6 +2507,7 @@ def greeting_generate(key, sunday):
         'mesa de desayuno en una terraza con flores, jardín verde y piscina azul',
     )
     scene = scenes[index % len(scenes)]
+    seasonal = direction(datetime.now(EDU_TZ).date(), index)
     trading = not sunday and index % 3 == 2
     theme = ('Domingo con alegría y energía: reconocer aprendizajes de la semana y animar '
              'a preparar un primer paso concreto para el lunes. Sin inventar resultados.' if sunday else
@@ -2532,6 +2534,8 @@ def greeting_generate(key, sunday):
         'evita ambientes monocromáticos beige, marrones o sepia. No impongas los colores de la marca. '
         'Las casas de lujo son escenarios, nunca una promesa de resultados del trading. '
         'Varía composición, detalles y enfoque respecto al historial. Título sin emojis.')
+    theme += seasonal['theme']
+    instruction += seasonal['text']
     for _ in range(2):
         response = edu_api('chat/completions', {
             'model': os.getenv('EDU_TEXT_MODEL', 'gpt-4.1-mini'),
@@ -2545,6 +2549,7 @@ def greeting_generate(key, sunday):
         caption = title + '\n\n' + body + '\n\nJohanna Alegría | JOHAALETRADER'
         if (title and len(title) <= 45 and 180 <= len(body) <= 380 and visual and
                 len(caption.encode('utf-16-le')) // 2 <= 1024 and
+                valid_body(body, seasonal['seasonal']) and
                 all(body.casefold() not in c.casefold() for (c,) in history)):
             break
     else:
@@ -2556,7 +2561,7 @@ def greeting_generate(key, sunday):
             'Paleta natural del lugar; arquitectura y texturas creíbles. '
             'Sin personas, firmas, marcas ni textos. Si hay un computador, permite un gráfico '
             'de trading realista dentro de su pantalla. No escribas ningún título ni texto. '
-            '\nEscenario asignado: ' + scene + '\nEscena: ' + visual),
+            '\nEscenario asignado: ' + scene + '\nEscena: ' + visual + seasonal['image']),
         'size': '1024x1024', 'quality': 'medium', 'n': 1, '_greeting': True})
     background = base64.b64decode(generated['data'][0]['b64_json'], validate=True)
     image = edu_apply_signature(background, greeting=True)
