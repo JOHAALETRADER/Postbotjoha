@@ -65,7 +65,10 @@ def indicator_data(index):
 
 def pattern_data(index):
  name,subtitle,context,shape,bull=PATTERNS[index]
- data=[(110,110.3,108.6,108.9),(108.8,109.1,107.3,107.6),(107.5,107.8,106,106.3),(106.2,106.5,105.1,105.5)]
+ # A continuous descent includes countertrend candles, as a price chart does.
+ closes=[109.1,109.5,108.3,107.3,107.65,106.2,105.5]
+ opens=[110]+closes[:-1]
+ data=[(o,max(o,c)+.25,min(o,c)-.25,c) for o,c in zip(opens,closes)]
  if shape=='lower':data.append((105.4,105.83,103.9,105.75))
  elif shape=='upper':data.append((105.4,107.2,105.3,105.75))
  elif shape=='engulf':
@@ -73,8 +76,25 @@ def pattern_data(index):
  elif shape=='harami':
   data[-1]=(107.1,107.3,104.8,105.0);data.append((105.4,106.5,105.2,106.2))
  else:data.append((105.5,106.4,104.4,105.52))
- if not bull:data=[(220-o,220-l,220-h,220-c) for o,h,l,c in data]
+ # Subsequent illustrative candles provide context without detaching the pattern.
+ previous=data[-1][3]
+ for change in (.7,-.25,.95):
+  close=previous+change
+  data.append((previous,max(previous,close)+.22,min(previous,close)-.2,close))
+  previous=close
+ if not bull:
+  data=[(220-o,220-l,220-h,220-c) for o,h,l,c in data]
+  # Mirroring the trend must not invert the named pattern's wick direction.
+  focus=len(data)-4;o,h,l,c=data[focus]
+  if shape=='upper':data[focus]=(o,max(o,c)+1.45,min(o,c)-.1,c)
+  elif shape=='lower':data[focus]=(o,max(o,c)+.08,min(o,c)-1.5,c)
  return data
+
+def candle_layout(count,compact=False):
+ step=min(95,1000/max(1,count-1)) if compact else 1200/max(1,count-1)
+ width=step*.76 if compact else min(65,780/count)
+ left=700-step*(count-1)/2 if compact else 100
+ return left,step,width
 
 def render(kind,index,signature_path):
  dark=kind=='indicators';bg='#090b10' if dark else '#faf9f6';fg='#f2f3f7' if dark else '#242131'
@@ -85,11 +105,11 @@ def render(kind,index,signature_path):
   if center:x-=d.textbbox((0,0),s,font=font)[2]/2
   d.text((int(x),int(y)),s,font=font,fill=fill)
  def line(points,color,width=4):d.line([(int(x),int(y)) for x,y in points],fill=color,width=width)
- def draw_candles(data,top,bottom):
+ def draw_candles(data,top,bottom,compact=False):
   lows=[v[2] for v in data];highs=[v[1] for v in data];lo=min(lows)-.4;hi=max(highs)+.4
-  px=lambda i:100+i*1200/(len(data)-1)
+  left,step,w=candle_layout(len(data),compact)
+  px=lambda i:left+i*step
   py=lambda v:bottom-(v-lo)/(hi-lo)*(bottom-top)
-  w=min(65,780/len(data))
   for i,(o,h,l,c) in enumerate(data):
    x=px(i);color=green if c>=o else red
    line([(x,py(l)),(x,py(h))],color,4)
@@ -137,8 +157,10 @@ def render(kind,index,signature_path):
   # Short wrapped captions remain legible without overflowing.
   import textwrap
   for n,s in enumerate(textwrap.wrap(subtitle,62)):text(700,115+n*40,s,31,purple,True)
-  data=pattern_data(index);px,py=draw_candles(data,360,850)
-  last=data[-1];x=px(4);y1=py(last[1]);y2=py(last[2]);d.ellipse((int(x-85),int(y1-35),int(x+85),int(y2+35)),outline=purple,width=4)
+  data=pattern_data(index);px,py=draw_candles(data,340,870,compact=True)
+  focus=len(data)-4;first=focus-1 if shape in ('engulf','harami') else focus
+  y1=py(max(v[1] for v in data[first:focus+1]));y2=py(min(v[2] for v in data[first:focus+1]))
+  d.ellipse((int(px(first)-48),int(y1-24),int(px(focus)+48),int(y2+24)),outline=purple,width=3)
   text(700,280,'Observa la vela resaltada',31,center=True)
   for n,s in enumerate(textwrap.wrap(context,64)):text(700,940+n*42,s,30,center=True)
   text(700,1070,'El contexto importa: el patrón también puede fallar.',28,center=True)
@@ -251,6 +273,31 @@ class LessonPublisher:
   else:
    with connect() as db:db.execute('UPDATE settings SET value=? WHERE key=?',('sent:'+str(sent.message_id),key))
    await self.alert('✅ Guía publicada con portada y botón en ESTRATEGIAS Y ARCHIVOS: https://t.me/c/1946870620/8/'+str(sent.message_id))
+ async def repair_pattern_dec03(self,context):
+  """Authorized media-only replacement of the two recorded December 3 lessons."""
+  if datetime.now(TZ).date()!=date(2026,12,3):return
+  from telegram import InputMediaPhoto
+  day='2026-12-03'
+  image=await asyncio.to_thread(render,'pattern',0,self.signature_path)
+  for chat,thread in DESTINATIONS:
+   key=f'pattern-compact-v1:{day}:{chat}'
+   with connect() as db:
+    row=db.execute('SELECT status,message_id FROM deliveries WHERE day=? AND chat=? AND thread=?',(day,chat,thread or 0)).fetchone()
+    if not row or row[0]!='sent' or not row[1]:continue
+    if db.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone():continue
+   await self.verify(chat)
+   with connect() as db:claim=db.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',(key,'editing'))
+   if not claim.rowcount:continue
+   try:
+    result=await context.bot.edit_message_media(chat_id=chat,message_id=row[1],media=InputMediaPhoto(media=io.BytesIO(image),caption=caption('pattern',0)),read_timeout=60,write_timeout=60)
+    if result.chat.id!=chat or result.message_id!=row[1] or (thread and result.message_thread_id!=thread) or result.caption!=caption('pattern',0) or not result.photo:raise ValueError('Edición no verificada')
+   except Exception as exc:
+    with connect() as db:db.execute('UPDATE settings SET value=? WHERE key=?',('uncertain',key))
+    await self.alert('⚠️ Imagen de patrón: edición no confirmada en '+str(chat)+'. No se repetirá automáticamente. '+type(exc).__name__)
+   else:
+    with connect() as db:db.execute('UPDATE settings SET value=? WHERE key=?',('done:'+str(row[1]),key))
+    logging.info('Patrón compacto editado chat=%s thread=%s message=%s',chat,thread,row[1])
+    await self.alert('✅ Imagen del martillo corregida, sin nueva publicación: https://t.me/c/'+str(abs(chat))[3:]+'/'+(str(thread)+'/' if thread else '')+str(row[1]))
  async def command(self,update,context):
   if not update.effective_user or update.effective_user.id!=self.admin or update.effective_chat.type!='private':return
   arg=context.args[0].lower() if context.args else ''
@@ -280,5 +327,6 @@ async def startup(application,admin,signature_path,drafts):
   await publisher.alert('⚠️ Lecciones: verificación inicial pendiente; se comprobará de nuevo antes de publicar.')
  application.add_handler(CommandHandler('lecciones',publisher.command))
  application.job_queue.run_once(publisher.publish_guide_once,when=5,name='guide_authorized_20261201')
+ application.job_queue.run_once(publisher.repair_pattern_dec03,when=12,name='pattern_media_authorized_20261203')
  application.job_queue.run_repeating(publisher.tick,interval=30,first=8,name='chart_lessons_automatic',job_kwargs={'max_instances':1,'coalesce':True})
  logging.info('Lecciones programadas: martes/jueves 16:00 America/Bogota, canal -1001822808132 y VIP -1001946870620 thread 8; enabled=%s',enabled())

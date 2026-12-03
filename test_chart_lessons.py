@@ -35,6 +35,47 @@ class LessonsTest(unittest.TestCase):
  def test_captions_fit_telegram(self):
   for kind,n in [('indicators',5),('pattern',len(m.PATTERNS))]:
    for i in range(n):self.assertLessEqual(len(m.caption(kind,i).encode('utf-16-le'))//2,1024)
+ def test_patterns_have_compact_mixed_context_and_valid_shape(self):
+  for i,(_,_,_,shape,bull) in enumerate(m.PATTERNS):
+   data=m.pattern_data(i);focus=len(data)-4
+   self.assertTrue(any(c>o for o,h,l,c in data[:focus]))
+   self.assertTrue(any(c<o for o,h,l,c in data[:focus]))
+   left,step,width=m.candle_layout(len(data),True)
+   self.assertLess(step-width,width*.4)
+   o,h,l,c=data[focus];body=abs(c-o)
+   if shape=='lower':self.assertGreater(min(o,c)-l,body*2)
+   if shape=='upper':self.assertGreater(h-max(o,c),body*2)
+   if shape=='engulf':
+    a,_,_,b=data[focus-1]
+    self.assertLessEqual(min(o,c),min(a,b));self.assertGreaterEqual(max(o,c),max(a,b))
+   if shape=='harami':
+    a,_,_,b=data[focus-1]
+    self.assertGreater(min(o,c),min(a,b));self.assertLess(max(o,c),max(a,b))
+ def test_repair_edits_only_recorded_sent_messages_once(self):
+  now=datetime(2026,12,3,17,tzinfo=m.TZ)
+  messages=[SimpleNamespace(chat=SimpleNamespace(id=chat),message_id=100+i,message_thread_id=thread,caption=m.caption('pattern',0),photo=['photo']) for i,(chat,thread) in enumerate(m.DESTINATIONS)]
+  bot=SimpleNamespace(edit_message_media=AsyncMock(side_effect=messages),send_photo=AsyncMock(),send_message=AsyncMock())
+  pub=m.LessonPublisher(SimpleNamespace(bot=bot),1,'unused',{});pub.verify=AsyncMock()
+  with m.connect() as db:
+   for i,(chat,thread) in enumerate(m.DESTINATIONS):db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?)',('2026-12-03',chat,thread or 0,'sent',100+i))
+  with patch.dict('sys.modules',{'telegram':SimpleNamespace(InputMediaPhoto=lambda **kw:SimpleNamespace(**kw))}),patch.object(m,'datetime') as clock,patch.object(m,'render',return_value=b'jpg'):
+   clock.now.return_value=now
+   asyncio.run(pub.repair_pattern_dec03(SimpleNamespace(bot=bot)))
+   asyncio.run(pub.repair_pattern_dec03(SimpleNamespace(bot=bot)))
+  self.assertEqual(bot.edit_message_media.call_count,2);bot.send_photo.assert_not_called()
+  for i,call in enumerate(bot.edit_message_media.call_args_list):
+   self.assertEqual(call.kwargs['message_id'],100+i)
+   self.assertEqual(call.kwargs['media'].caption,m.caption('pattern',0))
+  with m.connect() as db:
+   self.assertEqual(db.execute("SELECT COUNT(*) FROM settings WHERE value LIKE 'done:%'").fetchone()[0],2)
+   self.assertEqual(db.execute("SELECT COUNT(*) FROM deliveries WHERE status='sent'").fetchone()[0],2)
+ def test_repair_is_date_scoped_and_never_sends_new_posts(self):
+  bot=SimpleNamespace(edit_message_media=AsyncMock(),send_photo=AsyncMock())
+  pub=m.LessonPublisher(SimpleNamespace(bot=bot),1,'unused',{})
+  with patch.object(m,'datetime') as clock:
+   clock.now.return_value=datetime(2026,12,4,17,tzinfo=m.TZ)
+   asyncio.run(pub.repair_pattern_dec03(SimpleNamespace(bot=bot)))
+  bot.edit_message_media.assert_not_called();bot.send_photo.assert_not_called()
  def test_render_all(self):
   sig=Path(self.temp.name)/'sig.png';Image.new('RGBA',(100,30),(200,170,20,180)).save(sig)
   for kind,n in [('indicators',5),('pattern',len(m.PATTERNS))]:
