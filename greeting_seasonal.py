@@ -21,8 +21,8 @@ def direction(today, index):
   text = ' Menciona explícitamente el fin de año o el nuevo año en body. Agradece lo aprendido y anima a avanzar con esperanza, buenos deseos y motivación. No afirmes que ya es enero.'
   decor = 'luces cálidas, una guirnalda elegante y adornos discretos de celebración de fin de año, sin números ni letras'
  else:
-  theme = ' Integra la alegría de diciembre y la época navideña, buenas energías, ilusión y motivación cotidiana.'
-  text = ' Incluye una referencia explícita y natural a diciembre, Navidad o la época navideña en body. No hables de cerrar el año ni de despedirlo: celebra la época que estamos viviendo.'
+  theme = ' Conserva la motivación cotidiana habitual, alegría, buenas energías e ilusión. La temática de temporada se expresa mediante emojis navideños, sin forzar menciones a diciembre o Navidad.'
+  text = ' Escribe un saludo motivador natural, como el resto del año, con emojis navideños. No es obligatorio escribir diciembre, Navidad ni espíritu navideño; evita repetir esas referencias en cada saludo. No hables de cerrar el año ni de despedirlo fuera de las fechas especiales.'
  return {
   'seasonal':True,
   'occasion':occasion,
@@ -47,6 +47,6 @@ def valid_body(body, seasonal, occasion=None):
  elif occasion == 'year_end':
   words = any(word in text for word in ('fin de año','nuevo año','cerrar el año','cerramos el año','despedir el año','despedimos el año'))
  else:
-  words = any(word in text for word in ('diciembre','navidad','navideñ'))
+  words = True  # Ordinary greetings express the seasonal theme through emojis.
  emojis = ('🎉','🥂','✨','🎄','🎁','🔔') if occasion == 'year_end' else ('🎄','🎁','🎅','🦌','🔔')
  return words and any(emoji in body for emoji in emojis)

@@ -27,10 +27,10 @@ class ChristmasGreetingTests(unittest.TestCase):
  def test_year_end_only_on_31(self):
   self.assertEqual(seasonal.direction(date(2026,12,30),1)['occasion'],'year_end')
   self.assertEqual(seasonal.direction(date(2026,12,31),1)['occasion'],'year_end')
- def test_generic_text_is_rejected_in_december(self):
+ def test_december_requires_emoji_not_season_words(self):
   self.assertFalse(seasonal.valid_body('Buenos días ☀️',True))
   self.assertFalse(seasonal.valid_body('Feliz diciembre ☀️',True))
-  self.assertFalse(seasonal.valid_body('Buenos días 🎄',True))
+  self.assertTrue(seasonal.valid_body('Buenos días 🎄',True))
   self.assertTrue(seasonal.valid_body('Diciembre con alegría 🎄',True))
   self.assertTrue(seasonal.valid_body('Buenos días ☀️',False))
  def test_special_dates_and_january(self):
@@ -76,6 +76,12 @@ class ChristmasGreetingTests(unittest.TestCase):
   body='☀️ ¡Buenos días! Hoy tienes una nueva oportunidad para avanzar con alegría. Elige una tarea sencilla y empieza por ese primer paso.\n\n🚀 Anótalo y ponlo en marcha con energía para disfrutar de tus avances.'
   calls,images,signature,db,error=self.run_generate(12,body)
   self.assertIsNotNone(error);self.assertEqual(len(calls),2);self.assertFalse(images);signature.assert_not_called()
+ def test_actual_generator_accepts_motivation_without_season_words(self):
+  body='🎄 ¡Buenos días! Hoy tienes una nueva oportunidad para avanzar con alegría. Elige una tarea sencilla y empieza por ese primer paso.\n\n🎁 Anótalo y ponlo en marcha con energía para disfrutar de tus avances.'
+  calls,images,signature,db,error=self.run_generate(12,body)
+  self.assertIsNone(error);self.assertEqual(len(calls),1)
+  self.assertIn('DECORACIÓN NAVIDEÑA OBLIGATORIA',images[0]['prompt'])
+  self.assertIn('No es obligatorio escribir diciembre',calls[0]['messages'][0]['content'])
  def test_non_december_generation_keeps_normal_style(self):
   body='☀️ ¡Buenos días! Hoy tienes una nueva oportunidad para avanzar con alegría. Elige una tarea sencilla y empieza por ese primer paso.\n\n🚀 Anótalo y ponlo en marcha con energía para disfrutar de tus avances.'
   calls,images,signature,db,error=self.run_generate(11,body)
